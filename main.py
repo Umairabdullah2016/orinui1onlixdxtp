@@ -229,6 +229,35 @@ HTML_PAGE = """<!DOCTYPE html>
 """
 
 
+def run_if_exists(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess | None:
+    if not cmd or not shutil.which(cmd[0]):
+        return None
+    try:
+        return subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        return None
+
+
+def popen_if_exists(cmd: list[str], env: dict[str, str] | None = None, **kwargs) -> subprocess.Popen | None:
+    if not cmd or not shutil.which(cmd[0]):
+        return None
+    try:
+        return subprocess.Popen(
+            cmd,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **kwargs,
+        )
+    except FileNotFoundError:
+        return None
+
+
 def linux_env() -> dict[str, str]:
     env = os.environ.copy()
     env["DISPLAY"] = DISPLAY
@@ -263,17 +292,15 @@ def generate_wallpaper() -> None:
 
 def apply_wallpaper(image_path: str) -> None:
     env = linux_env()
-    res = subprocess.run(["xfconf-query", "-c", "xfce4-desktop", "-l"], env=env, capture_output=True, text=True)
-    if res.returncode == 0:
+    res = run_if_exists(["xfconf-query", "-c", "xfce4-desktop", "-l"], env=env)
+    if res and res.returncode == 0:
         for prop in res.stdout.splitlines():
             if prop.endswith("/last-image"):
-                subprocess.run(
+                run_if_exists(
                     ["xfconf-query", "-c", "xfce4-desktop", "-p", prop, "-s", image_path],
                     env=env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
                 )
-    subprocess.run(["xfdesktop", "--reload"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    run_if_exists(["xfdesktop", "--reload"], env=env)
 
 
 def start_linux_desktop() -> None:
@@ -286,16 +313,17 @@ def start_linux_desktop() -> None:
     generate_wallpaper()
     env = linux_env()
 
-    subprocess.Popen(
-        ["Xvfb", DISPLAY, "-screen", "0", f"{VIRTUAL_W}x{VIRTUAL_H}x24"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    popen_if_exists(["Xvfb", DISPLAY, "-screen", "0", f"{VIRTUAL_W}x{VIRTUAL_H}x24"])
     time.sleep(1.5)
 
-    xfce_cmd = ["dbus-run-session", "--", "startxfce4"] if shutil.which("dbus-run-session") else ["startxfce4"]
-    subprocess.Popen(xfce_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(2.0)
+    if shutil.which("startxfce4"):
+        xfce_cmd = (
+            ["dbus-run-session", "--", "startxfce4"]
+            if shutil.which("dbus-run-session")
+            else ["startxfce4"]
+        )
+        popen_if_exists(xfce_cmd, env=env)
+        time.sleep(2.0)
 
     for cmd in (
         ["xfconf-query", "-c", "xsettings", "-p", "/Net/ThemeName", "-s", "Adwaita-dark"],
@@ -303,7 +331,7 @@ def start_linux_desktop() -> None:
         ["xfconf-query", "-c", "xfce4-panel", "-p", "/panels/panel-1/position", "-s", "p=8;x=640;y=704"],
         ["xfconf-query", "-c", "xfce4-panel", "-p", "/panels/panel-1/size", "-s", "34"],
     ):
-        subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run_if_exists(cmd, env=env)
 
     apply_wallpaper(WALLPAPER_PATH)
     desktop_started = True
@@ -369,16 +397,16 @@ def handle_input(msg: dict) -> None:
     if kind == "mouse":
         x, y = int(msg["x"]), int(msg["y"])
         btn = str(msg.get("button", 1))
-        subprocess.run(["xdotool", "mousemove", str(x), str(y)], env=env)
+        run_if_exists(["xdotool", "mousemove", str(x), str(y)], env=env)
         action = msg.get("action")
         if action == "click":
-            subprocess.run(["xdotool", "click", btn], env=env)
+            run_if_exists(["xdotool", "click", btn], env=env)
         elif action == "dblclick":
-            subprocess.run(["xdotool", "click", "--repeat", "2", "1"], env=env)
+            run_if_exists(["xdotool", "click", "--repeat", "2", "1"], env=env)
 
     elif kind == "scroll":
         direction = "4" if msg.get("deltaY", 0) < 0 else "5"
-        subprocess.run(["xdotool", "click", direction], env=env)
+        run_if_exists(["xdotool", "click", direction], env=env)
 
     elif kind == "key":
         key = msg.get("key", "")
@@ -395,40 +423,30 @@ def handle_input(msg: dict) -> None:
         xkey = KEY_MAP.get(key, key)
         if mods:
             combo = "+".join(mods + [xkey.lower() if len(xkey) == 1 else xkey])
-            subprocess.run(["xdotool", "key", combo], env=env)
+            run_if_exists(["xdotool", "key", combo], env=env)
         elif xkey in KEY_MAP.values():
-            subprocess.run(["xdotool", "key", xkey], env=env)
+            run_if_exists(["xdotool", "key", xkey], env=env)
         elif len(key) == 1:
-            subprocess.run(["xdotool", "type", "--delay", "0", key], env=env)
+            run_if_exists(["xdotool", "type", "--delay", "0", key], env=env)
 
     elif kind == "text":
         text = msg.get("text", "")
         if text:
-            subprocess.run(["xdotool", "type", "--delay", "5", text], env=env)
+            run_if_exists(["xdotool", "type", "--delay", "5", text], env=env)
         if msg.get("enter"):
-            subprocess.run(["xdotool", "key", "Return"], env=env)
+            run_if_exists(["xdotool", "key", "Return"], env=env)
 
     elif kind == "launch":
         app_name = msg.get("app")
         if app_name == "terminal":
-            subprocess.Popen(
-                ["xfce4-terminal"],
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            popen_if_exists(["xfce4-terminal"], env=env)
         elif app_name == "chrome":
             launch_browser()
 
 
 def capture_frame_b64() -> str:
     env = linux_env()
-    subprocess.run(
-        ["scrot", "-o", "-q", "75", SCREENSHOT_PATH],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    run_if_exists(["scrot", "-o", "-q", "75", SCREENSHOT_PATH], env=env)
     if os.path.exists(SCREENSHOT_PATH):
         with open(SCREENSHOT_PATH, "rb") as f:
             return base64.b64encode(f.read()).decode("ascii")
